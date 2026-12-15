@@ -1,0 +1,85 @@
+{
+  "name": "luckylillia-plugin-music-voice",
+  "version": "1.0.0",
+  "description": "搜索网易云音乐歌曲与播客，交互选歌后发送语音/文件/视频/直链，支持图片歌单、QQ 原生 Markdown 与 WebUI 控制台",
+  "license": "MIT",
+  "type": "module",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "data",
+    "webui",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "luckylillia-plugin",
+    "luckylillia",
+    "llbot",
+    "music",
+    "music-voice",
+    "netease",
+    "voice"
+  ],
+  "engines": {
+    "node": ">=22.15.0"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "dev": "tsc -p . --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepack": "npm run build",
+    "deploy:local": "node scripts/deploy-local-llbot.mjs",
+    "pack:plugin": "node scripts/pack-plugin.mjs"
+  },
+  "peerDependencies": {
+    "@luckylillia-dev/plugin-sdk": "^1.2.0"
+  },
+  "devDependencies": {
+    "@cordisjs/plugin-timer": "^1.1.4",
+    "@luckylillia-dev/plugin-sdk": "^1.2.0",
+    "@satorijs/element": "^3.2.0",
+    "@satorijs/protocol": "^1.7.0",
+    "@types/node": "^24.12.0",
+    "cordis": "4.0.0-rc.11",
+    "schemastery": "^3.18.0",
+    "typescript": "^5.8.3",
+    "vitest": "^4.1.11"
+  },
+  "llbot": {
+    "title": {
+      "zh": "LuckyMusicVoice · 语音点歌",
+      "en": "LuckyMusicVoice"
+    },
+    "description": {
+      "zh": "搜索网易云音乐歌曲与播客，交互选歌后发送语音/文件/视频/直链，支持图片歌单、QQ 原生 Markdown 与 WebUI 控制台",
+      "en": "Search NetEase Cloud Music tracks and podcasts, interactively pick a song, and deliver as voice/file/video/URL with WebUI console"
+    },
+    "category": "chat",
+    "icon": "music",
+    "webui": "webui/index.js",
+    "details": "README.md",
+    "service": {
+      "required": [
+        "bots",
+        "commands",
+        "http",
+        "timer"
+      ],
+      "optional": [
+        "puppeteer",
+        "ffmpeg",
+        "webuiServer"
+      ]
+    }
+  }
+}
