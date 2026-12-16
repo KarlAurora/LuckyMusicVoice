@@ -2,17 +2,26 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { DEFAULT_BACKGROUND_COLOR, DEFAULT_TEXT_COLOR } from './config.js'
+import { getPuppeteerService } from './services.js'
 import type {
+  MusicVoiceConfig,
   MusicVoiceContext,
   PluginLogger,
-  PuppeteerApiLike,
-  RuntimeConfig,
+  PuppeteerPageLike,
   SongData,
 } from './types.js'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
+/** Default platform header displayed at the top of rendered song lists. */
+export const SONG_LIST_PLATFORM_TITLE = 'NetEase Music'
 
-const templateCandidates = [
+const SONG_LIST_SELECTOR = '#song-list'
+const TEMPLATE_STYLE_PLACEHOLDER = '<!-- MUSIC_VOICE_RUNTIME_STYLE -->'
+const TEMPLATE_CONTENT_PLACEHOLDER = '<!-- MUSIC_VOICE_CONTENT -->'
+const UNSAFE_CSS_VALUE_REGEX = /[;{}<>]/
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const TEMPLATE_CANDIDATES = [
   path.resolve(__dirname, '../data/song-list.html'),
   path.resolve(process.cwd(), 'data/song-list.html'),
 ]
@@ -24,7 +33,7 @@ function loadSongListTemplate(): string {
     return cachedTemplate
   }
 
-  for (const candidate of templateCandidates) {
+  for (const candidate of TEMPLATE_CANDIDATES) {
     if (existsSync(candidate)) {
       cachedTemplate = readFileSync(candidate, 'utf8')
       return cachedTemplate
@@ -34,7 +43,7 @@ function loadSongListTemplate(): string {
   throw new Error('找不到歌单图片模板文件 (data/song-list.html)。')
 }
 
-export function escapeHtml(content: string): string {
+function escapeHtml(content: string): string {
   return content
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
@@ -45,98 +54,115 @@ export function escapeHtml(content: string): string {
 
 function sanitizeCssColor(value: string | undefined, fallback: string): string {
   const trimmed = (value ?? '').trim()
-  if (!trimmed || /[;{}<>]/.test(trimmed)) {
+  if (!trimmed || UNSAFE_CSS_VALUE_REGEX.test(trimmed)) {
     return fallback
   }
   return trimmed
 }
 
-export function formatSongList(
-  data: SongData[],
-  platform: string,
-  startIndex: number,
-  imageMode: boolean,
-): string {
-  const prefix = imageMode ? `<b>${escapeHtml(platform)}</b>:<br/>` : `${platform}:\n`
-  const separator = imageMode ? '<br/>' : '\n'
-  const formatted = data
-    .map((song, index) => {
-      const line = `${index + startIndex + 1}. ${song.name} -- ${song.artists} -- ${song.albumName}`
-      return imageMode ? escapeHtml(line) : line
-    })
-    .join(separator)
-
-  return `${prefix}${formatted}`
-}
-
-export function buildSongListHtml(
+function prepareSongListHtml(
   listText: string,
-  config: Pick<RuntimeConfig, 'backgroundChannel' | 'textChannel'>,
-): string {
-  const background = sanitizeCssColor(config.backgroundChannel, 'rgba(0, 0, 0, 1)')
-  const text = sanitizeCssColor(config.textChannel, 'rgba(255, 255, 255, 1)')
+  config: Pick<MusicVoiceConfig, 'backgroundChannel' | 'textChannel'>,
+): { html: string; backgroundColor: string } {
+  const backgroundColor = sanitizeCssColor(config.backgroundChannel, DEFAULT_BACKGROUND_COLOR)
+  const textColor = sanitizeCssColor(config.textChannel, DEFAULT_TEXT_COLOR)
 
   const runtimeStyle = [
     '<style id="music-voice-runtime-style">',
     ':root {',
-    `  --music-voice-background: ${background};`,
-    `  --music-voice-text: ${text};`,
+    `  --music-voice-background: ${backgroundColor};`,
+    `  --music-voice-text: ${textColor};`,
     '}',
     '</style>',
   ].join('\n')
 
-  return loadSongListTemplate()
-    .replace('<!-- MUSIC_VOICE_RUNTIME_STYLE -->', runtimeStyle)
-    .replace('<!-- MUSIC_VOICE_CONTENT -->', listText)
+  const html = loadSongListTemplate()
+    .replace(TEMPLATE_STYLE_PLACEHOLDER, runtimeStyle)
+    .replace(TEMPLATE_CONTENT_PLACEHOLDER, listText)
+
+  return { html, backgroundColor }
 }
 
-function getPuppeteerService(ctx: MusicVoiceContext): PuppeteerApiLike | undefined {
-  return (ctx.get('puppeteer') as PuppeteerApiLike | undefined) ?? ctx.puppeteer
+async function captureSongListScreenshot(
+  page: PuppeteerPageLike,
+  html: string,
+): Promise<Buffer | null> {
+  await page.setContent(html)
+  const songListElement = await page.$(SONG_LIST_SELECTOR)
+  if (!songListElement) return null
+  const screenshotBytes = await songListElement.screenshot({})
+  return Buffer.from(screenshotBytes)
 }
 
+/**
+ * Formats a page of search results for either plain-text delivery or HTML-escaped image rendering.
+ */
+export function formatSongList(
+  songs: SongData[],
+  platform: string = SONG_LIST_PLATFORM_TITLE,
+  startIndex = 0,
+  isImageMode = false,
+): string {
+  const prefix = isImageMode ? `<b>${escapeHtml(platform)}</b>:<br/>` : `${platform}:\n`
+  const separator = isImageMode ? '<br/>' : '\n'
+  const formattedLines = songs
+    .map((song, index) => {
+      const line = `${index + startIndex + 1}. ${song.name} -- ${song.artists} -- ${song.albumName}`
+      return isImageMode ? escapeHtml(line) : line
+    })
+    .join(separator)
+
+  return `${prefix}${formattedLines}`
+}
+
+/**
+ * Injects sanitized runtime CSS color variables and song-list markup into `data/song-list.html`.
+ */
+export function buildSongListHtml(
+  listText: string,
+  config: Pick<MusicVoiceConfig, 'backgroundChannel' | 'textChannel'>,
+): string {
+  return prepareSongListHtml(listText, config).html
+}
+
+/**
+ * Renders the HTML song list into a PNG Buffer using the optional Puppeteer service,
+ * returning `null` if Puppeteer is absent or rendering fails.
+ */
 export async function generateSongListImage(
   ctx: MusicVoiceContext,
   listText: string,
-  config: Pick<RuntimeConfig, 'backgroundChannel' | 'textChannel'>,
+  config: Pick<MusicVoiceConfig, 'backgroundChannel' | 'textChannel'>,
   logger: PluginLogger,
 ): Promise<Buffer | null> {
   const puppeteer = getPuppeteerService(ctx)
   if (!puppeteer) {
-    logger.warn('puppeteer 服务未启用，无法生成图片歌单（请安装并启用 @luckylillia-dev/plugin-puppeteer）。')
+    logger.warn(
+      'puppeteer 服务未启用，无法生成图片歌单（请安装并启用 @luckylillia-dev/plugin-puppeteer）。',
+    )
     return null
   }
 
-  const content = buildSongListHtml(listText, config)
-  const background = sanitizeCssColor(config.backgroundChannel, 'rgba(0, 0, 0, 1)')
+  const { html, backgroundColor } = prepareSongListHtml(listText, config)
 
   try {
     if (typeof puppeteer.renderHtml === 'function') {
-      const shot = await puppeteer.renderHtml(content, {
-        selector: '#song-list',
-        background,
+      const shot = await puppeteer.renderHtml(html, {
+        selector: SONG_LIST_SELECTOR,
+        background: backgroundColor,
         pruneBrokenImages: false,
       })
       return shot ? Buffer.from(shot.buffer) : null
     }
 
     if (typeof puppeteer.withPage === 'function') {
-      return await puppeteer.withPage(async (page) => {
-        await page.setContent(content)
-        const list = await page.$('#song-list')
-        if (!list) return null
-        const raw = await list.screenshot({})
-        return Buffer.from(raw)
-      })
+      return await puppeteer.withPage((page) => captureSongListScreenshot(page, html))
     }
 
     if (typeof puppeteer.page === 'function') {
       const page = await puppeteer.page()
       try {
-        await page.setContent(content)
-        const list = await page.$('#song-list')
-        if (!list) return null
-        const raw = await list.screenshot({})
-        return Buffer.from(raw)
+        return await captureSongListScreenshot(page, html)
       } finally {
         await page.close()
       }

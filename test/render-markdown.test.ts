@@ -3,21 +3,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { normalizeConfig } from '../src/config.js'
 import { buildQQMarkdownSongList, encodeKeyword } from '../src/qq-markdown.js'
 import { buildSongListHtml, formatSongList, generateSongListImage } from '../src/render.js'
-import type { MusicVoiceContext, PluginLogger, SongData } from '../src/types.js'
+import type { MusicVoiceContext, SongData } from '../src/types.js'
+import { createMockLogger } from './helpers.js'
 
 const sampleSongs: SongData[] = [
   { id: 1, name: 'A <script> | B', artists: 'Singer & Co', albumName: 'Album "1"', duration: 180000 },
   { id: 2, name: '晴天', artists: '周杰伦', albumName: '叶惠美', duration: 269000 },
 ]
-
-function createMockLogger(): PluginLogger {
-  return {
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }
-}
 
 describe('render & QQ markdown', () => {
   it('formats song list for both text and HTML-escaped image modes', () => {

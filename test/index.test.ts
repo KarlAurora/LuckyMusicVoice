@@ -236,6 +236,71 @@ describe('LuckyMusicVoice integration', () => {
     expect(cbReplies.some((m) => m.includes('https://audio.mock.local/186016.mp3'))).toBe(true)
   })
 
+  it('does not self-deadlock QQ Markdown pagination/play callbacks when rate limit is enabled', async () => {
+    const app = await createTestApp()
+    activeApp = app
+    installMockHttp(app)
+
+    await app.ctx.plugin(MusicVoicePlugin, {
+      commandName: 'music',
+      type: 'custom',
+      text: 'https://meting.mock.local/api',
+      searchRequestMode: 'direct',
+      searchListCount: 3,
+      preferQQMarkdown: true,
+      enableRateLimit: true,
+      rateLimitScope: 'user',
+      rateLimitInterval: 60,
+    })
+
+    const qqBot = app.bot({
+      platform: 'qq',
+      selfId: 'qq-bot-rl',
+      features: ['message.markdown'],
+    })
+
+    const encoded = Buffer.from('晴天', 'utf8').toString('base64url')
+    // Step 1: initial song list does not consume rate limit
+    const page1 = await qqBot.receive('/music 晴天', { guildId: 'g-qq', userId: 'u-rl' })
+    expect(page1.some((m) => m.includes('<markdown'))).toBe(true)
+
+    // Step 2: pagination callback is NOT blocked
+    const page2 = await qqBot.receive(`/music -p 2 -k ${encoded}`, { guildId: 'g-qq', userId: 'u-rl' })
+    expect(page2.some((m) => m.includes('稻香'))).toBe(true)
+
+    // Step 3: play callback delivers song and consumes rate limit
+    const playReplies = await qqBot.receive(`/music -n 1 -k ${encoded}`, { guildId: 'g-qq', userId: 'u-rl' })
+    expect(playReplies.some((m) => m.includes('https://audio.mock.local/186016.mp3'))).toBe(true)
+
+    // Step 4: immediate subsequent request IS blocked by rate limit
+    const blocked = await qqBot.receive('/music 晴天', { guildId: 'g-qq', userId: 'u-rl' })
+    expect(blocked.join('')).toContain('操作过于频繁')
+  })
+
+  it('honors silentMessages for podcast failures and preserves defaults on undefined config fields', async () => {
+    const normalized = normalizeConfig({ searchListCount: undefined, waitForTimeout: undefined })
+    expect(normalized.searchListCount).toBe(20)
+    expect(normalized.waitForTimeout).toBe(45)
+
+    const app = await createTestApp()
+    activeApp = app
+    ;(app.ctx.http as { fetch: typeof fetch }).fetch = vi.fn(
+      async () => new Response('boom', { status: 500 }),
+    ) as unknown as typeof fetch
+
+    await app.ctx.plugin(MusicVoicePlugin, {
+      commandName: 'music',
+      silentMessages: ['getSongFailed'],
+    })
+
+    const bot = app.bot({ platform: 'ntqq', selfId: '10009' })
+    const replies = await bot.receive('/music https://music.163.com/dj?id=555', {
+      guildId: 'g1',
+      userId: 'u-silent',
+    })
+    expect(replies).toEqual([])
+  })
+
   it('serves WebUI console API endpoints (status, search, resolve, audio proxy, probe, preview, send-test, history, logs)', async () => {
     const app = await createTestApp()
     activeApp = app
@@ -280,7 +345,7 @@ describe('LuckyMusicVoice integration', () => {
     expect(statusResp.res.status).toBe(200)
     expect(statusResp.json.success).toBe(true)
     expect(statusResp.json.data.bots).toHaveLength(1)
-    expect(statusResp.json.data.services.puppeteer.available).toBe(true)
+    expect(statusResp.json.data.services.puppeteer.isAvailable).toBe(true)
 
     // 2. Search
     const searchResp = await callApi('/search', 'POST', { keyword: '晴天', page: 1 })
@@ -297,6 +362,11 @@ describe('LuckyMusicVoice integration', () => {
     expect(audioRes.status).toBe(200)
     expect(audioRes.headers.get('content-type')).toContain('audio/mpeg')
     expect((await audioRes.arrayBuffer()).byteLength).toBe(5)
+
+    // 3b. Reject invalid podcast URL on /resolve and /send-test with HTTP 400
+    const badPodcastResolve = await callApi('/resolve', 'POST', { podcastUrl: 'https://evil.example/dj?id=123' })
+    expect(badPodcastResolve.res.status).toBe(400)
+    expect(badPodcastResolve.json.success).toBe(false)
 
     // 4. Preview image
     const previewResp = await callApi('/preview-image', 'POST', {})

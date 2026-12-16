@@ -13,16 +13,7 @@ import {
   tryParseUrl,
 } from '../src/network.js'
 import { sanitizeFileName } from '../src/song-delivery.js'
-import type { PluginLogger } from '../src/types.js'
-
-function createMockLogger(): PluginLogger {
-  return {
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }
-}
+import { createMockLogger } from './helpers.js'
 
 function createMockCtx(fetchImpl: (url: string | URL, init?: RequestInit) => Promise<Response>): Context {
   return {
@@ -57,6 +48,8 @@ describe('network helpers', () => {
     expect(matchPodcastUrl('https://music.163.com/dj?id=25243123&userid=1')).toBe(
       'https://music.163.com/dj?id=25243123&userid=1',
     )
+    expect(matchPodcastUrl('https://music.163.com/dj?id=123abc')).toBeNull()
+    expect(matchPodcastUrl('https://evil.example.com/dj?id=123')).toBeNull()
     expect(matchPodcastUrl('晴天')).toBeNull()
     expect(sanitizeFileName('A/B:C*D? "E" <F>|G')).toBe('A_B_C_D_ _E_ _F__G')
   })
@@ -109,8 +102,12 @@ describe('network helpers', () => {
     })
   })
 
-  it('returns empty array when all search candidates return empty lists', async () => {
-    const ctx = createMockCtx(async () => new Response(JSON.stringify({ result: { songs: [] } }), { status: 200 }))
+  it('returns empty array when all search candidates return empty lists and encodes query params cleanly', async () => {
+    let capturedUrl = ''
+    const ctx = createMockCtx(async (url) => {
+      capturedUrl = String(url)
+      return new Response(JSON.stringify({ result: { songs: [] } }), { status: 200 })
+    })
     const songs = await searchNetEase(
       ctx,
       normalizeConfig({ searchRequestMode: 'direct' }),
@@ -120,6 +117,10 @@ describe('network helpers', () => {
       createMockLogger(),
     )
     expect(songs).toEqual([])
+    const parsed = new URL(capturedUrl)
+    expect(parsed.searchParams.get('csrf_token')).toBe('')
+    expect(parsed.searchParams.get('hlpretag')).toBe('')
+    expect(parsed.searchParams.get('s')).toBe('不存在的歌曲xyz')
   })
 
   it('resolves song source from media redirect response or JSON payload', async () => {
@@ -194,10 +195,10 @@ describe('network helpers', () => {
     expect(report[0]).toMatchObject({
       api: 'https://custom.meting.test/api',
       tier: 'custom',
-      ok: true,
+      isOk: true,
       resolvedUrl: 'https://cdn.example.com/ok.mp3',
     })
-    expect(report.some((item) => item.tier === 'full' && !item.ok)).toBe(true)
-    expect(report.some((item) => item.tier === 'trial' && !item.ok)).toBe(true)
+    expect(report.some((item) => item.tier === 'full' && !item.isOk)).toBe(true)
+    expect(report.some((item) => item.tier === 'trial' && !item.isOk)).toBe(true)
   })
 })

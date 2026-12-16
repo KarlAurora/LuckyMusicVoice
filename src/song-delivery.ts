@@ -4,27 +4,41 @@ import { pathToFileURL } from 'node:url'
 import { h, type Bot, type Context, type NeutralResource, type Session } from '@luckylillia-dev/plugin-sdk'
 
 import { downloadSongFile, fetchSongBuffer, normalizeAudioMime } from './network.js'
-import type { RuntimeConfig, SendType } from './types.js'
+import type { MusicVoiceConfig, SendType } from './types.js'
 
+const CONTROL_CHARS_REGEX = /[\u0000-\u001f\u007f]/g
+const UNSAFE_FILENAME_CHARS_REGEX = /[\\/:*?"<>|]/g
+const WHITESPACE_RUN_REGEX = /\s+/g
+const MAX_FILENAME_LENGTH = 80
+const DEFAULT_AUDIO_BASENAME = 'music'
+
+/** Options governing how a resolved song URL is formatted and delivered. */
 export interface SongDeliveryOptions {
-  forceFile: boolean
-  /** 以文件形式发送时用于展示的文件名（不含扩展名）。 */
+  /** Force delivery as an uploaded file attachment (`-F` flag). */
+  shouldForceFile: boolean
+  /** Display filename without extension when delivering as a file. */
   fileName?: string
-  /** 覆盖默认发送格式（用于 WebUI 测试发送等场景）。 */
+  /** Explicit delivery format override (used by WebUI test sends). */
   modeOverride?: SendType
 }
 
-export type MessageSender = (content: h.Fragment) => Promise<NeutralResource[]>
+type MessageSender = (content: h.Fragment) => Promise<NeutralResource[]>
 
-// 清理文件名中不安全的字符，避免歌名里的路径符号等导致上传失败。
+/** Formats a display/file title combining track name and optional artist string. */
+export function formatSongTitle(songName: string, artists?: string): string {
+  const trimmedArtists = artists?.trim()
+  return trimmedArtists ? `${songName} - ${trimmedArtists}` : songName
+}
+
+/** Strips control characters and filesystem-unsafe path symbols from song filenames. */
 export function sanitizeFileName(name: string): string {
   const cleaned = name
-    .replace(/[\u0000-\u001f\u007f]/g, '')
-    .replace(/[\\/:*?"<>|]/g, '_')
-    .replace(/\s+/g, ' ')
+    .replace(CONTROL_CHARS_REGEX, '')
+    .replace(UNSAFE_FILENAME_CHARS_REGEX, '_')
+    .replace(WHITESPACE_RUN_REGEX, ' ')
     .trim()
 
-  return [...cleaned].slice(0, 80).join('')
+  return [...cleaned].slice(0, MAX_FILENAME_LENGTH).join('')
 }
 
 async function sendSongFile(
@@ -36,23 +50,23 @@ async function sendSongFile(
   const { filePath, extension } = await downloadSongFile(ctx, src)
 
   try {
-    // 后缀名由 MIME 推断；title 与 name 同时携带，兼容 NTQQ 与 QQ 官方机器人适配器。
+    // Provide both `name` and `title` for compatibility across NTQQ and QQ Official adapters.
     const baseName = fileName ? sanitizeFileName(fileName) : ''
-    const title = `${baseName || 'music'}${extension}`
+    const title = `${baseName || DEFAULT_AUDIO_BASENAME}${extension}`
     return await send(h.file(pathToFileURL(filePath).href, { name: title, title }))
   } finally {
     await fs.unlink(filePath).catch(() => {})
   }
 }
 
-export async function deliverSongWithSender(
+async function deliverSongWithSender(
   ctx: Context,
   send: MessageSender,
   src: string,
-  config: RuntimeConfig,
+  config: MusicVoiceConfig,
   options: SongDeliveryOptions,
 ): Promise<{ mode: SendType; messages: NeutralResource[] }> {
-  const effectiveMode: SendType = options.forceFile
+  const effectiveMode: SendType = options.shouldForceFile
     ? 'file'
     : (options.modeOverride ?? config.srcToWhat)
 
@@ -78,28 +92,24 @@ export async function deliverSongWithSender(
   }
 }
 
+/** Delivers a resolved audio source URL into an active chat `session`. */
 export async function sendSong(
   ctx: Context,
   session: Session,
   src: string,
-  config: RuntimeConfig,
+  config: MusicVoiceConfig,
   options: SongDeliveryOptions,
 ): Promise<{ mode: SendType; messages: NeutralResource[] }> {
-  return await deliverSongWithSender(
-    ctx,
-    (content) => session.send(content),
-    src,
-    config,
-    options,
-  )
+  return await deliverSongWithSender(ctx, (content) => session.send(content), src, config, options)
 }
 
+/** Delivers a resolved audio source URL directly to a bot channel (used by WebUI test send). */
 export async function sendSongToChannel(
   ctx: Context,
   bot: Bot,
   channelId: string,
   src: string,
-  config: RuntimeConfig,
+  config: MusicVoiceConfig,
   options: SongDeliveryOptions,
 ): Promise<{ mode: SendType; messages: NeutralResource[] }> {
   return await deliverSongWithSender(

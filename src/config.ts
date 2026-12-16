@@ -1,14 +1,27 @@
 import { Schema } from '@luckylillia-dev/plugin-sdk'
 import type { MusicVoiceConfig } from './types.js'
 
-// 已用 VIP 歌曲验证过能返回完整音源的 API。
+/** Minimum allowed value for positive integer config options. */
+export const MIN_POSITIVE_INT = 1
+/** Maximum number of tracks returned per search page. */
+export const MAX_SEARCH_LIST_COUNT = 50
+/** Default CSS foreground color for image song lists. */
+export const DEFAULT_TEXT_COLOR = 'rgba(255, 255, 255, 1)'
+/** Default CSS background color for image song lists. */
+export const DEFAULT_BACKGROUND_COLOR = 'rgba(0, 0, 0, 1)'
+/** Fallback custom Meting API endpoint when custom URL is blank. */
+export const DEFAULT_CUSTOM_METING_API = 'https://api.qijieya.cn/meting/'
+
+const COMMAND_ALIAS_SPLIT_REGEX = /[\s,，;；]+/
+
+/** Preset Meting APIs verified to return full-length audio streams. */
 export const PRESET_FULL_METING_APIS = [
   'https://music.duanjinglin.com/api',
-  'https://api.qijieya.cn/meting/',
+  DEFAULT_CUSTOM_METING_API,
   'https://meting.naihee.com/api',
 ] as const
 
-// 目前只能返回 30 秒试听版本的 API，仅在“允许试听”开关开启后使用。
+/** Preset Meting APIs limited to 30-second trial clips (enabled only when `allowTrialOnly` is true). */
 export const PRESET_TRIAL_METING_APIS = [
   'https://met.liiiu.cn/meting/api',
   'https://api-meting.ontus.cn/api',
@@ -21,7 +34,7 @@ export const PRESET_TRIAL_METING_APIS = [
   'https://metingapi.fluolab.cn/api',
 ] as const
 
-export const DEFAULT_CONFIG: MusicVoiceConfig = {
+const DEFAULT_CONFIG: MusicVoiceConfig = {
   commandName: 'music',
   commandAlias: '',
   generationTip: '生成语音中...',
@@ -30,8 +43,8 @@ export const DEFAULT_CONFIG: MusicVoiceConfig = {
   waitForTimeout: 45,
   listMode: 'text',
   preferQQMarkdown: false,
-  textChannel: 'rgba(255, 255, 255, 1)',
-  backgroundChannel: 'rgba(0, 0, 0, 1)',
+  textChannel: DEFAULT_TEXT_COLOR,
+  backgroundChannel: DEFAULT_BACKGROUND_COLOR,
   searchListCount: 20,
   nextPageCommand: '下一页',
   prevPageCommand: '上一页',
@@ -42,13 +55,14 @@ export const DEFAULT_CONFIG: MusicVoiceConfig = {
   rateLimitScope: 'user',
   rateLimitInterval: 60,
   type: 'apis',
-  text: 'https://api.qijieya.cn/meting/',
+  text: DEFAULT_CUSTOM_METING_API,
   allowTrialOnly: false,
   searchRequestMode: 'parallel',
   srcToWhat: 'audio',
   loggerinfo: false,
 }
 
+/** Schemastery configuration schema registered with LuckyLilliaBot. */
 export const Config: Schema<MusicVoiceConfig> = Schema.object({
   // 基础设置
   commandName: Schema.string()
@@ -82,7 +96,7 @@ export const Config: Schema<MusicVoiceConfig> = Schema.object({
     .default([...DEFAULT_CONFIG.silentMessages])
     .description('勾选后不会发送对应提示消息'),
   waitForTimeout: Schema.natural()
-    .min(1)
+    .min(MIN_POSITIVE_INT)
     .step(1)
     .description('等待用户选择歌曲序号的最长时间（秒）')
     .default(DEFAULT_CONFIG.waitForTimeout),
@@ -107,8 +121,8 @@ export const Config: Schema<MusicVoiceConfig> = Schema.object({
 
   // 进阶设置
   searchListCount: Schema.natural()
-    .min(1)
-    .max(50)
+    .min(MIN_POSITIVE_INT)
+    .max(MAX_SEARCH_LIST_COUNT)
     .step(1)
     .description('每页搜索结果列表数量')
     .default(DEFAULT_CONFIG.searchListCount),
@@ -126,7 +140,7 @@ export const Config: Schema<MusicVoiceConfig> = Schema.object({
     .description('是否在歌单后面补充退出提示')
     .default(DEFAULT_CONFIG.menuExitCommandTip),
   maxSongDuration: Schema.natural()
-    .min(1)
+    .min(MIN_POSITIVE_INT)
     .step(1)
     .description('歌曲最大时长（分钟）')
     .default(DEFAULT_CONFIG.maxSongDuration),
@@ -143,7 +157,7 @@ export const Config: Schema<MusicVoiceConfig> = Schema.object({
     .description('频率限制范围（启用频率限制后生效）')
     .default(DEFAULT_CONFIG.rateLimitScope),
   rateLimitInterval: Schema.natural()
-    .min(1)
+    .min(MIN_POSITIVE_INT)
     .step(1)
     .description('频率限制间隔（秒，启用频率限制后生效）')
     .default(DEFAULT_CONFIG.rateLimitInterval),
@@ -187,12 +201,37 @@ export const Config: Schema<MusicVoiceConfig> = Schema.object({
     .description('调试日志模式（在日志与控制台输出详细调试信息）'),
 })
 
+function stripUndefinedFields(input?: Partial<MusicVoiceConfig>): Partial<MusicVoiceConfig> {
+  if (!input) return {}
+  const definedEntries: Partial<MusicVoiceConfig> = {}
+  for (const [key, value] of Object.entries(input)) {
+    if (value !== undefined) {
+      ;(definedEntries as Record<string, unknown>)[key] = value
+    }
+  }
+  return definedEntries
+}
+
+/**
+ * Normalizes a partial plugin config once at the entry/update boundary so downstream
+ * modules can trust trimmed strings, non-empty defaults, and array invariants.
+ */
 export function normalizeConfig(input?: Partial<MusicVoiceConfig>): MusicVoiceConfig {
-  return {
+  const merged: MusicVoiceConfig = {
     ...DEFAULT_CONFIG,
-    ...input,
-    commandName: (input?.commandName ?? DEFAULT_CONFIG.commandName).trim() || DEFAULT_CONFIG.commandName,
-    commandAlias: (input?.commandAlias ?? DEFAULT_CONFIG.commandAlias).trim(),
+    ...stripUndefinedFields(input),
+  }
+
+  return {
+    ...merged,
+    commandName: merged.commandName.trim() || DEFAULT_CONFIG.commandName,
+    commandAlias: merged.commandAlias.trim(),
+    generationTip: merged.generationTip.trim(),
+    textChannel: merged.textChannel.trim() || DEFAULT_TEXT_COLOR,
+    backgroundChannel: merged.backgroundChannel.trim() || DEFAULT_BACKGROUND_COLOR,
+    nextPageCommand: merged.nextPageCommand.trim() || DEFAULT_CONFIG.nextPageCommand,
+    prevPageCommand: merged.prevPageCommand.trim() || DEFAULT_CONFIG.prevPageCommand,
+    text: merged.text.trim(),
     recallTargets: Array.isArray(input?.recallTargets)
       ? [...input.recallTargets]
       : [...DEFAULT_CONFIG.recallTargets],
@@ -200,21 +239,24 @@ export function normalizeConfig(input?: Partial<MusicVoiceConfig>): MusicVoiceCo
       ? [...input.silentMessages]
       : [...DEFAULT_CONFIG.silentMessages],
     exitCommandList: Array.isArray(input?.exitCommandList)
-      ? input.exitCommandList.map((item) => String(item).trim()).filter(Boolean)
+      ? input.exitCommandList.map((entry) => String(entry).trim()).filter(Boolean)
       : [...DEFAULT_CONFIG.exitCommandList],
   }
 }
 
+/**
+ * Splits a delimiter-separated alias string into unique command aliases,
+ * excluding duplicates and the primary `commandName` (case-insensitively).
+ */
 export function parseCommandAliases(commandAlias: string, commandName: string): string[] {
   const seen = new Set<string>([commandName.toLowerCase()])
-  const result: string[] = []
-  for (const part of commandAlias.split(/[\s,，;；]+/)) {
+  const aliases: string[] = []
+  for (const part of commandAlias.split(COMMAND_ALIAS_SPLIT_REGEX)) {
     const trimmed = part.trim()
-    if (!trimmed) continue
-    const key = trimmed.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    result.push(trimmed)
+    const normalizedKey = trimmed.toLowerCase()
+    if (!trimmed || seen.has(normalizedKey)) continue
+    seen.add(normalizedKey)
+    aliases.push(trimmed)
   }
-  return result
+  return aliases
 }
