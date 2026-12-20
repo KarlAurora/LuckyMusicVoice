@@ -47,3 +47,7 @@ npm run validate -- --check-built
 npm run deploy -- LuckyMusicVoice
 npm run pack -- LuckyMusicVoice
 ```
+
+## License
+
+MIT + NO CLAUDE License (MITNC-1.0, `LicenseRef-MITNC-1.0`) — 详见 [LICENSE](./LICENSE)（原始上游 `idranme/koishi-plugin-music-voice` 采用 MIT License）。

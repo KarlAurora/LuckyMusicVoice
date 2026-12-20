@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "搜索网易云音乐歌曲与播客，交互选歌后发送语音/文件/视频/直链，支持图片歌单、QQ 原生 Markdown 与 WebUI 控制台",
   "author": "KarlAurora",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/KarlAurora/LuckyMusicVoice.git"
